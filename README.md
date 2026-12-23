@@ -1,0 +1,516 @@
+# 미션 4-2. 내 서버에 아무나 못 들어오게 문단속하기
+
+리눅스 서버 한 대에서 바깥에서 들어오는 길을 포트 두 개로 줄이고, 관리자, 개발자, 테스터가 다룰 수 있는 범위를 나눈 기록입니다. 마지막에는 제공된 애플리케이션을 일반 계정으로 실행해 실행 점검 5단계를 모두 통과시켰습니다.
+
+| 파일 | 내용 |
+|---|---|
+| [docs/worklog.md](docs/worklog.md) | 수행 내역서. 환경, 작업 순서, 되돌리기 절차, 요구사항별 명령어와 출력, 선택의 이유, 문제 해결 사례, 보너스, 체크리스트 |
+| README.md | 요구사항별 근거 요약, 과제 목표별 설명, 대안과 한계 |
+
+**차례**: [실습 환경](#실습-환경) / [요구사항과 근거](#요구사항과-근거) / [핵심 출력](#핵심-출력) / [과제 목표 설명](#과제-목표-설명) / [보너스](#보너스-되돌렸다가-다시-적용) / [작업하며 확인한 것](#작업하며-확인한-것) / [대안과 한계](#대안과-한계) / [서버나 사람이 늘어나면](#서버나-사람이-늘어나면)
+
+## 실습 환경
+
+- 실습 서버: Docker 컨테이너 1대 `m42-server`. `ubuntu:22.04`에 필요한 패키지를 설치한 이미지, `--cap-add NET_ADMIN`, 포트 20022와 15034 매핑
+- 바깥 컴퓨터 역할: 같은 Docker 네트워크의 컨테이너 `m42-client`
+- 작업 계정: sudo를 쓸 수 있는 일반 계정 `labuser`. 역할 그룹에는 속하지 않음
+- 방화벽 도구: UFW. firewalld는 설치하지 않음
+- 공개 이미지로 같은 환경을 만드는 명령은 [수행 내역서 1장](docs/worklog.md#공개-이미지로-같은-환경-만들기)에 있습니다.
+- 컨테이너에 systemd와 IPv6가 없습니다. 그래서 sshd를 명령으로 켰고, 출력에 `(v6)` 줄이 없습니다.
+- 2026-12-23에 수행했습니다. 명령은 입력을 자동화한 스크립트가 실제 터미널에 넣었고, 출력은 화면 그대로 옮겼습니다.
+
+## 요구사항과 근거
+
+| 요구사항 | 근거 위치 | 결정적인 출력 |
+|---|---|---|
+| 1. SSH 포트 20022, root 원격 로그인 차단 | [단계 7](docs/worklog.md#단계-7-sshd-설정-변경), [단계 8](docs/worklog.md#단계-8-새-접속으로-점검) | `port 20022`<br>`permitrootlogin no`<br>`root@m42-server: Permission denied (publickey,password).` |
+| 1. 포트 변경 전에 방화벽 허용, 되돌리기 절차, 백업과 `sshd -t` | [3장](docs/worklog.md#3-되돌리기-절차), [단계 6](docs/worklog.md#단계-6-방화벽-허용-규칙-먼저-추가), [단계 7](docs/worklog.md#단계-7-sshd-설정-변경) | 절차 작성 08:44:06, 허용 08:46:23, 포트 변경 08:46:26<br>`sudo sshd -t; echo "exit=$?"`의 결과 `exit=0` |
+| 1. 설정 값과 리슨 상태를 둘 다 확인, 접속을 닫지 않고 새 접속으로 점검 | [단계 7](docs/worklog.md#단계-7-sshd-설정-변경), [단계 8](docs/worklog.md#단계-8-새-접속으로-점검) | `LISTEN 0      128       0.0.0.0:20022 0.0.0.0:*` |
+| 2. 방화벽을 켜고 두 포트만 허용 | [단계 10](docs/worklog.md#단계-10-방화벽-켜기) | `Status: active`<br>`Default: deny (incoming), allow (outgoing), deny (routed)` |
+| 2. 허용 포트가 둘뿐인 것 확인 | [단계 22](docs/worklog.md#단계-22-바깥에서-본-포트) | `Not shown: 65533 filtered ports` |
+| 2. 켜기 전에 두 포트의 규칙 먼저 추가 | [단계 6](docs/worklog.md#단계-6-방화벽-허용-규칙-먼저-추가), [단계 10](docs/worklog.md#단계-10-방화벽-켜기) | 규칙 추가 08:46:23~24, 켜기 08:46:31 |
+| 2. 도구 하나를 선택하고 이유 기록 | [5-1](docs/worklog.md#5-1-방화벽-도구로-ufw를-선택한-이유) | UFW 선택. `firewalld: unknown ok not-installed` |
+| 3. 계정 3개, 그룹 2개, 소속 | [단계 11](docs/worklog.md#단계-11-계정과-그룹) | `agent-common:x:1004:agent-admin,agent-dev,agent-test`<br>`agent-core:x:1005:agent-admin,agent-dev` |
+| 3. 암호 없이 `sudo ufw status`만, `visudo -cf` 검사 | [단계 12](docs/worklog.md#단계-12-sudoers-규칙) | `/etc/sudoers.d/agent-admin: parsed OK`<br>`sudo: a password is required` (`ufw disable`은 거부) |
+| 4. 기준 디렉토리와 새 디렉토리 3개, `upload_files`는 공용 그룹 | [단계 13](docs/worklog.md#단계-13-디렉토리와-통과-권한) | `drwxrws--- 2770 agent-admin:agent-common /home/agent-admin/agent-app/upload_files` |
+| 4. `agent-test`만 읽기, setfacl과 getfacl, 기본 접근 제어 목록 | [단계 14](docs/worklog.md#단계-14-upload_files-접근-제어-목록) | `user:agent-test:r-x`<br>`default:user:agent-test:r-x` |
+| 4. `api_keys`와 로그 디렉토리는 핵심 그룹만, 거부 확인 | [단계 16](docs/worklog.md#단계-16-보안-디렉토리-접근-거부) | `ls: cannot open directory '/home/agent-admin/agent-app/api_keys': Permission denied`<br>`ls: cannot open directory '/var/log/agent-app': Permission denied` |
+| 5. 환경 변수 4종을 절대 경로로, 새 셸에서 확인 | [단계 17](docs/worklog.md#단계-17-환경-변수) | `AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys` 등 4줄 |
+| 5. 키 파일 권한과 값 비노출 | [단계 18](docs/worklog.md#단계-18-키-파일), [5-3](docs/worklog.md#5-3-키-값을-기록에서-제외한-이유) | `640 agent-admin:agent-core /home/agent-admin/agent-app/api_keys/secret.key`<br>명령어 기록 검사 `0` |
+| 5. 절대 경로의 이유, 키 값 제외의 이유 | [5-2](docs/worklog.md#5-2-경로를-절대-경로로-적은-이유), [5-3](docs/worklog.md#5-3-키-값을-기록에서-제외한-이유) | `ls: cannot access 'upload_files': No such file or directory` (상대 경로의 실패) |
+| 6. 일반 계정으로 실행 점검 5단계 통과 | [단계 21](docs/worklog.md#단계-21-실행-점검-5단계-통과) | `All Boot Checks Passed!`<br>`Agent READY` |
+| 6. 앱 프로세스 둘, 0.0.0.0:15034 리슨 | [단계 21](docs/worklog.md#단계-21-실행-점검-5단계-통과) | `LISTEN 0      1         0.0.0.0:15034 0.0.0.0:*` |
+| 7. 작업 순서, 되돌리기 절차, 체크리스트 | [2장](docs/worklog.md#2-작업-순서), [3장](docs/worklog.md#3-되돌리기-절차), [8장](docs/worklog.md#8-최종-점검과-체크리스트) | 체크리스트 19개 항목 모두 통과 |
+| 보너스. 되돌렸다가 다시 적용 | [7장](docs/worklog.md#7-보너스-되돌리기와-다시-적용) | `15034/tcp filtered unknown`에서 `15034/tcp open  unknown`으로 |
+
+**제약 사항**
+
+| 제약 | 지킨 방법 | 근거 |
+|---|---|---|
+| 일반 계정으로 작업하고 필요할 때만 sudo 사용 | `labuser`로 접속해 작업. 역할 그룹에는 속하지 않음 | `uid=1000(labuser) gid=1000(labuser) groups=1000(labuser),27(sudo)` |
+| 앱을 root로 실행하지 않음 | `agent-admin`으로 실행 | `... Running as service user 'agent-admin' (uid=1001)` |
+| 제공된 앱을 고치지 않음 | 받은 파일과 배치한 파일의 지문이 같음 ([단계 0](docs/worklog.md#단계-0-컨테이너와-작업-계정), [단계 19](docs/worklog.md#단계-19-실행-파일-배치)) | `cdbae8c066e734916b7cd25dc9e651818acf63b2e6817125ede5e85a4de0ff5a` |
+| 설정을 바꾸기 전에 복구 방법 기록 | 변경 전과 최종 점검의 지문이 같음 ([3장](docs/worklog.md#3-되돌리기-절차)) | `0a21e8c1480c85b239fa653c19761ce72b3b5fb3bec2f93d91f8d42fc71d9f81` |
+
+## 핵심 출력
+
+모든 설정을 마친 뒤의 최종 점검([단계 29](docs/worklog.md#단계-29-최종-점검-출력))에서 옮겼습니다. root 접속은 단계 8, 전체 포트 검사는 단계 22, 실행 점검은 단계 21의 출력입니다.
+
+**SSH**: 설정 값과 리슨 상태, 그리고 등록된 키를 가진 root가 바깥에서 거부된 결과입니다.
+
+```text
+labuser@m42-server:~$ grep -nE "^(Port|PermitRootLogin)" /etc/ssh/sshd_config
+14:Port 20022
+33:PermitRootLogin no
+labuser@m42-server:~$ sudo sshd -T | grep -E "^port|^permitrootlogin"
+port 20022
+permitrootlogin no
+labuser@m42-server:~$ ss -tlnH | grep 20022
+LISTEN 0      128       0.0.0.0:20022 0.0.0.0:*
+```
+
+```text
+visitor@m42-client:~$ ssh -p 20022 -o BatchMode=yes root@m42-server id; echo "exit=$?"
+root@m42-server: Permission denied (publickey,password).
+exit=255
+```
+
+**방화벽**: 규칙과, 바깥에서 1번부터 65535번까지 모두 검사한 결과입니다.
+
+```text
+labuser@m42-server:~$ sudo ufw status verbose
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+20022/tcp                  ALLOW IN    Anywhere                  
+15034/tcp                  ALLOW IN    Anywhere                  
+```
+
+```text
+Not shown: 65533 filtered ports
+PORT      STATE SERVICE
+15034/tcp open  unknown
+20022/tcp open  unknown
+```
+
+**계정과 그룹**: `agent-admin`이 핵심 그룹 `agent-core`에 속해 있습니다.
+
+```text
+labuser@m42-server:~$ id agent-admin; id agent-dev; id agent-test
+uid=1001(agent-admin) gid=1001(agent-admin) groups=1001(agent-admin),1004(agent-common),1005(agent-core)
+uid=1002(agent-dev) gid=1002(agent-dev) groups=1002(agent-dev),1004(agent-common),1005(agent-core)
+uid=1003(agent-test) gid=1003(agent-test) groups=1003(agent-test),1004(agent-common)
+labuser@m42-server:~$ getent group agent-common agent-core
+agent-common:x:1004:agent-admin,agent-dev,agent-test
+agent-core:x:1005:agent-admin,agent-dev
+```
+
+**접근 허용과 거부**: `agent-dev`가 쓴 글을 `agent-test`가 읽고, 쓰기와 보안 디렉토리 접근은 거부됩니다.
+
+```text
+labuser@m42-server:~$ echo "final check" | sudo -u agent-dev tee -a "$AGENT_UPLOAD_DIR/notice.txt"
+final check
+labuser@m42-server:~$ sudo -u agent-test cat "$AGENT_UPLOAD_DIR/notice.txt"
+shared notice
+checked by agent-admin
+final check
+labuser@m42-server:~$ sudo -u agent-test touch "$AGENT_UPLOAD_DIR/x"; echo "exit=$?"
+touch: cannot touch '/home/agent-admin/agent-app/upload_files/x': Permission denied
+exit=1
+labuser@m42-server:~$ sudo -u agent-test ls "$AGENT_KEY_PATH"; echo "exit=$?"
+ls: cannot open directory '/home/agent-admin/agent-app/api_keys': Permission denied
+exit=2
+labuser@m42-server:~$ sudo -u agent-test cat "$AGENT_KEY_PATH/secret.key"; echo "exit=$?"
+cat: /home/agent-admin/agent-app/api_keys/secret.key: Permission denied
+exit=1
+labuser@m42-server:~$ sudo -u agent-test ls /var/log/agent-app; echo "exit=$?"
+ls: cannot open directory '/var/log/agent-app': Permission denied
+exit=2
+```
+
+**접근 제어 목록과 권한**:
+
+```text
+labuser@m42-server:~$ sudo getfacl "$AGENT_UPLOAD_DIR"
+getfacl: Removing leading '/' from absolute path names
+# file: home/agent-admin/agent-app/upload_files
+# owner: agent-admin
+# group: agent-common
+# flags: -s-
+user::rwx
+user:agent-test:r-x
+group::rwx
+mask::rwx
+other::---
+default:user::rwx
+default:user:agent-test:r-x
+default:group::rwx
+default:mask::rwx
+default:other::---
+
+labuser@m42-server:~$ sudo stat -c '%A %a %U:%G %n' "$AGENT_KEY_PATH" "$AGENT_KEY_PATH/secret.key" /var/log/agent-app "$AGENT_UPLOAD_DIR"
+drwxrws--- 2770 agent-admin:agent-core /home/agent-admin/agent-app/api_keys
+-rw-r----- 640 agent-admin:agent-core /home/agent-admin/agent-app/api_keys/secret.key
+drwxrws--- 2770 agent-admin:agent-core /var/log/agent-app
+drwxrws--- 2770 agent-admin:agent-common /home/agent-admin/agent-app/upload_files
+```
+
+**환경 변수**: 새로 접속한 셸에서 읽었습니다.
+
+```text
+labuser@m42-server:~$ env | grep AGENT_
+AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files
+AGENT_PORT=15034
+AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys
+AGENT_HOME=/home/agent-admin/agent-app
+```
+
+**실행 점검**: 네 환경 변수를 넘겨 `agent-admin` 계정으로 실행했습니다.
+
+```text
+labuser@m42-server:~$ sudo -u agent-admin env AGENT_HOME="$AGENT_HOME" AGENT_PORT="$AGENT_PORT" \
+>   AGENT_UPLOAD_DIR="$AGENT_UPLOAD_DIR" AGENT_KEY_PATH="$AGENT_KEY_PATH" \
+>   nohup "$AGENT_HOME/agent-app-linux-x86" > ~/agent-app-boot.log 2>&1 &
+[1] 764
+labuser@m42-server:~$ head -15 ~/agent-app-boot.log
+nohup: ignoring input
+>>> Starting Agent Boot Sequence...
+[1/5] Checking User Account               [OK]
+   ... Running as service user 'agent-admin' (uid=1001)
+[2/5] Verifying Environment Variables     [OK]
+   ... All required Envs correct
+[3/5] Checking Required Files             [OK]
+   ... Verified 'secret.key' with correct key string.
+[4/5] Checking Port Availability          [OK]
+   ... Port 15034 is available.
+[5/5] Verifying Log Permission            [OK]
+   ... Log directory is writable: /var/log/agent-app
+------------------------------------------------------------
+All Boot Checks Passed!
+Agent READY
+labuser@m42-server:~$ ss -tlnH | grep 15034
+LISTEN 0      1         0.0.0.0:15034 0.0.0.0:*
+labuser@m42-server:~$ ps -u agent-admin
+    PID TTY          TIME CMD
+    766 pts/3    00:00:00 agent-app-linux
+    767 pts/3    00:00:00 agent-app-linux
+```
+
+## 과제 목표 설명
+
+### 목표 1. SSH 포트 변경과 root 원격 접속 차단이 기본 보안인 이유
+
+SSH는 네트워크 너머의 서버에 로그인해 명령을 내리는 통로입니다. 포트는 한 서버 안에서 어느 프로그램으로 연결할지 정하는 번호이고, SSH의 기본 번호는 22입니다. root는 모든 권한을 가진 관리자 계정입니다.
+
+**무엇을 막나.** 무차별 대입 공격은 맞을 때까지 암호를 바꿔 넣는 공격입니다.
+
+- 이런 공격은 대부분 자동 프로그램이 인터넷 전체를 돌며 22번 포트를 두드리는 방식입니다. 포트를 옮기면 이 시도들이 닿지 않습니다. 접속 기록이 조용해져서 남은 시도가 눈에 띕니다.
+- 로그인하려면 계정 이름과 암호를 모두 맞혀야 하는데, root는 어느 리눅스에나 있어서 이름은 이미 알려져 있습니다. 게다가 성공하면 바로 전체 권한입니다. root의 원격 로그인을 막으면 일반 계정으로 들어온 뒤 sudo를 거쳐야 하므로 관문이 둘이 되고, 누가 관리자 권한을 썼는지도 계정별로 남습니다.
+
+**이 저장소에서.** `/etc/ssh/sshd_config`의 `Port 20022`와 `PermitRootLogin no` 두 줄입니다. 같은 키로 바꾸기 전과 후에 root 접속을 시도했습니다.
+
+| 시점 | 출력 |
+|---|---|
+| 바꾸기 전 | `uid=0(root) gid=0(root) groups=0(root)` (바로 들어감) |
+| 바꾼 뒤, 접속한 쪽 | `root@m42-server: Permission denied (publickey,password).` |
+| 바꾼 뒤, 서버 로그 | `ROOT LOGIN REFUSED FROM 172.18.0.3 port 46200` (인증은 맞았지만 root라서 거절) |
+
+기본값 `prohibit-password`는 root의 암호 로그인만 막고 키 로그인은 허용합니다. 그래서 `no`로 바꿔야 완전히 막힙니다.
+
+**막지 못하는 것.** 포트 변경은 자물쇠가 아니라 문의 위치를 옮긴 것입니다. 같은 네트워크에서 모든 포트를 훑는 데 33초가 걸렸고, 20022번이 SSH라는 것은 0.34초 만에 드러났습니다([단계 22](docs/worklog.md#단계-22-바깥에서-본-포트)).
+
+```text
+PORT      STATE SERVICE VERSION
+20022/tcp open  ssh     OpenSSH 8.9p1 Ubuntu 3ubuntu0.18 (Ubuntu Linux; protocol 2.0)
+```
+
+일반 계정의 약한 암호, 유출된 키, sshd 자체의 취약점도 막지 못합니다. 거부 문구의 `(publickey,password)`는 암호 로그인 방식이 아직 열려 있다는 뜻입니다. 과제가 암호를 설정한 일반 계정을 고려하라고 해서 남겨 두었습니다. 더 막으려면 키만 허용(`PasswordAuthentication no`), 잦은 시도 제한(`ufw limit`), 접속할 수 있는 주소 제한을 더합니다. 포트 변경은 이런 대책을 대신하지 못하고, 자동 공격의 양을 줄이는 보조 수단입니다.
+
+### 목표 2. 필요한 포트만 허용하는 방화벽의 구성과 검증
+
+방화벽은 들어오고 나가는 통신을 규칙에 따라 통과시키거나 버립니다. 인바운드는 바깥에서 서버로 들어오는 방향입니다. 기본 차단은 허용한다고 적은 것만 통과시키는 정책입니다.
+
+**왜 기본 차단인가.** 막을 것을 적는 방식에서는 빠뜨린 것이 열리고, 허용할 것을 적는 방식에서는 빠뜨린 것이 막힙니다. 규칙에 적지 않은 8080번에 시험용 웹 서버를 켜 두고 비교했습니다.
+
+| 시점 | 바깥에서 8080번에 접속한 결과 |
+|---|---|
+| 방화벽을 켜기 전 | `Connection to m42-server (172.18.0.2) 8080 port [tcp/http-alt] succeeded!` |
+| 켠 뒤 | `nc: connect to m42-server (172.18.0.2) port 8080 (tcp) timed out: Operation now in progress` |
+
+방화벽을 켠 뒤에도 서버 안에서는 `HTTP 200`으로 응답했습니다. 프로그램이 죽은 것이 아니라 방화벽이 막은 것입니다.
+
+**구성 순서.** 허용 규칙 두 개를 저장하고, 켜고, 확인합니다. 순서를 바꾸면 켜는 순간 접속이 끊길 수 있습니다([접속 차단 연습](#접속-차단-연습)).
+
+**검증은 세 곳에서 합니다.** 규칙이 맞아도 프로그램이 없을 수 있고, 프로그램이 떠 있어도 막혀 있을 수 있기 때문입니다.
+
+| 보는 곳 | 명령어 | 알 수 있는 것 |
+|---|---|---|
+| 규칙 | `sudo ufw status verbose` | 기본 정책과 허용 목록 |
+| 서버 안 | `ss -tlnH` | 실제로 접속을 기다리는 프로그램 |
+| 서버 밖 | `nc -zv`, `nmap -p-` | 바깥에서 겪는 결과 |
+
+바깥에서 본 실패는 두 종류입니다. `Connection refused`는 서버까지 갔지만 듣는 프로그램이 없다는 답이고, `timed out`은 방화벽이 버려서 답이 없는 것입니다. 앱을 켜기 전 15034번은 앞의 경우, 허용하지 않은 22번은 뒤의 경우였습니다([단계 10](docs/worklog.md#단계-10-방화벽-켜기)).
+
+**다른 도구와 비교.**
+
+| 도구 | 특징 | 알맞은 경우 |
+|---|---|---|
+| UFW (선택) | 명령을 실행할 때 규칙을 넣고 끝남. 상주 프로그램이 필요 없음 | 규칙이 단순한 서버 한 대, 컨테이너 |
+| firewalld | 상주 프로그램. 네트워크마다 다른 정책(구역)을 줄 수 있음 | RHEL 계열, 네트워크가 여러 개인 서버 |
+| nftables, iptables | 커널(운영체제의 중심 프로그램)의 규칙을 그대로 씀. 가장 세밀하지만 실수하기 쉬움 | UFW로 표현할 수 없는 규칙 |
+| 클라우드 보안 그룹 | 서버 바깥에서 막음. 서버 안의 방화벽이 꺼져도 남아 있음 | 서버 방화벽과 함께 두 겹으로 |
+
+**한계.** 이 규칙은 프로토콜과 포트 번호만 봅니다. 허용한 20022번으로 들어오는 암호 추측은 통과합니다. 나가는 방향은 모두 허용(`allow (outgoing)`)이라, 침입한 프로그램이 바깥으로 연결하는 것도 막지 않습니다.
+
+### 목표 3. 역할별 계정과 그룹으로 디렉토리를 나누고 접근 제어 목록을 쓰는 이유
+
+권한을 사람마다 주지 않고 역할(그룹)에 주고, 사람은 그룹에 넣습니다. 새 개발자가 오면 그룹에 넣기만 하면 되고, 디렉토리 권한은 건드리지 않습니다.
+
+- `agent-common`(공용 그룹): 세 역할 모두. `upload_files`를 읽고 씁니다.
+- `agent-core`(핵심 그룹): 관리자와 개발자. `api_keys`와 `/var/log/agent-app`을 읽고 씁니다.
+
+네 계정의 실제 권한을 하나씩 시험한 결과입니다. 역할 그룹에 없는 `labuser`는 어디에도 접근하지 못합니다.
+
+```text
+agent-admin  rwx /home/agent-admin/agent-app/upload_files
+agent-admin  rwx /home/agent-admin/agent-app/api_keys
+agent-admin  rwx /var/log/agent-app
+agent-dev    rwx /home/agent-admin/agent-app/upload_files
+agent-dev    rwx /home/agent-admin/agent-app/api_keys
+agent-dev    rwx /var/log/agent-app
+agent-test   r-x /home/agent-admin/agent-app/upload_files
+agent-test   --- /home/agent-admin/agent-app/api_keys
+agent-test   --- /var/log/agent-app
+labuser      --- /home/agent-admin/agent-app/upload_files
+labuser      --- /home/agent-admin/agent-app/api_keys
+labuser      --- /var/log/agent-app
+```
+
+디렉토리 권한 `2770`의 맨 앞 2(setgid)는 안에 생기는 파일이 디렉토리의 그룹을 물려받게 합니다. 앱이 만든 로그를 `agent-dev`가 읽을 수 있는 것은 이 덕분입니다.
+
+권한은 경로 전체에서 확인됩니다. `upload_files`의 권한이 맞아도 위에 있는 홈 디렉토리가 `750`이라 `agent-dev`가 거부되었습니다. 모두에게 통과를 허용하면 상관없는 계정까지 들어오므로, 공용 그룹에만 통과 권한(`--x`)을 주었습니다([단계 13](docs/worklog.md#단계-13-디렉토리와-통과-권한)).
+
+### 평가 준비 1. 그룹 권한만으로 agent-test만 읽기로 둘 수 없는 이유
+
+기본 권한은 소유자, 그룹, 기타라는 세 칸뿐이고 그룹 칸은 하나입니다. `agent-common`에 쓰기를 주면 그 안의 `agent-test`도 씁니다. 접근 제어 목록을 넣기 전에 실제로 그랬습니다.
+
+```text
+labuser@m42-server:~$ sudo -u agent-test touch /home/agent-admin/agent-app/upload_files/by-test.txt; echo "exit=$?"
+exit=0
+```
+
+- 그룹에서 쓰기를 빼면 `agent-admin`과 `agent-dev`도 못 씁니다.
+- `agent-test`를 그룹에서 빼면 읽지도 못합니다. 읽게 하려고 기타 칸을 열면 역할이 없는 계정까지 읽기 대상이 됩니다.
+
+**접근 제어 목록이 더해 주는 것.** 계정이나 그룹을 하나씩 지정한 항목을 추가합니다. 검사는 소유자, 지정한 계정, 그룹들, 기타 순서이고, 지정한 계정에 해당하면 거기서 판정이 끝납니다. 그래서 `user:agent-test:r-x`가 그룹의 `rwx`보다 먼저 적용됩니다.
+
+그룹 항목으로는 안 됩니다. 그룹은 속한 것 가운데 하나라도 허용하면 통과이기 때문입니다. 임시 디렉토리에서 확인했습니다.
+
+```text
+labuser@m42-server:~$ sudo setfacl -m g:agent-test:r-x /tmp/acl-lab
+labuser@m42-server:~$ sudo -u agent-test touch /tmp/acl-lab/by-group-entry; echo "exit=$?"
+exit=0
+labuser@m42-server:~$ sudo setfacl -x g:agent-test -m u:agent-test:r-x /tmp/acl-lab
+labuser@m42-server:~$ sudo -u agent-test touch /tmp/acl-lab/by-user-entry; echo "exit=$?"
+touch: cannot touch '/tmp/acl-lab/by-user-entry': Permission denied
+exit=1
+```
+
+**기본 접근 제어 목록이 필요한 이유.** 디렉토리의 쓰기 권한은 그 안에 파일을 만들고 지우는 일을 정하고, 파일의 내용은 파일 자신의 권한이 정합니다. 디렉토리에 넣은 항목은 새 파일에 이어지지 않아서, 그 뒤에도 `agent-test`가 남의 파일 내용을 고칠 수 있었습니다.
+
+```text
+labuser@m42-server:~$ sudo cat /home/agent-admin/agent-app/upload_files/draft1.txt
+draft 1
+changed by agent-test
+```
+
+`setfacl -d`로 기본 접근 제어 목록을 넣자 새 파일이 항목을 물려받아 같은 시도가 거부되었습니다.
+
+```text
+tee: /home/agent-admin/agent-app/upload_files/draft2.txt: Permission denied
+exit=1
+```
+
+기본 접근 제어 목록은 설정한 뒤에 만든 파일에만 붙습니다. 이미 있던 파일은 따로 고쳐야 합니다.
+
+**mask.** 소유자와 기타를 뺀 나머지 항목이 가질 수 있는 권한의 상한입니다. 접근 제어 목록이 있는 디렉토리에 `chmod g-w`를 하면 mask가 줄어들어, 항목에는 `rwx`라고 적혀 있어도 실제로는 쓰지 못합니다. `getfacl`의 `#effective`가 실제 권한입니다.
+
+```text
+group::rwx			#effective:r-x
+mask::r-x
+```
+
+**다른 방법.** `upload_files`의 그룹을 `agent-core`로 바꾸고 기타에 `r-x`를 주는 방법도 있습니다. 위의 `agent-app` 디렉토리가 공용 그룹만 통과시키므로 결과는 비슷합니다. 하지만 규칙이 "공용 그룹이 쓰고 한 명만 예외"에서 "핵심 그룹만 쓴다"로 바뀌어 요구사항과 달라집니다.
+
+### 목표 4. 환경 변수로 실행 환경을 고정하는 이유와 검증 방법
+
+환경 변수는 프로그램이 시작할 때 자기를 실행한 쪽에서 물려받는 이름과 값의 쌍입니다. 경로와 포트를 프로그램 밖에 두면, 실행 파일을 고치지 않고 서버마다 다른 값을 줄 수 있습니다. 여기서는 `/etc/profile.d/agent-env.sh` 한 파일에 4종을 적었습니다.
+
+**검증은 세 번 합니다.**
+
+1. 새 셸에서 읽히는지 봅니다. 파일을 만든 셸에는 없었고(`exit=1`), 새로 접속한 셸에는 4줄이 모두 나왔습니다. 이 파일은 로그인 셸이 시작할 때 읽히기 때문입니다.
+2. 실행할 계정에 넘어가는지 봅니다. `sudo -u`는 부른 사람의 변수를 넘기지 않습니다. 그래서 앱을 실행할 때 `env 이름=값`으로 4종을 명시했습니다.
+
+```text
+labuser@m42-server:~$ sudo -u agent-admin env | grep AGENT_; echo "exit=$?"
+exit=1
+```
+
+3. 앱이 받아들이는지 봅니다. 실행 점검 2단계의 `... All required Envs correct`입니다.
+
+**한계와 대안.** `/etc/profile.d`는 로그인 셸만 읽습니다. 정해진 시각에 실행하는 cron이나 systemd 서비스는 읽지 않습니다. 앱을 서비스로 등록한다면 systemd의 `EnvironmentFile=`에 적는 편이 맞습니다.
+
+### 평가 준비 2. 환경 변수로 경로와 포트를 고정하지 않으면 달라지는 것
+
+| 고정하지 않으면 | 생기는 일 | 확인한 출력 |
+|---|---|---|
+| 변수를 넘기지 않음 | 앱이 기준 경로를 몰라 2단계에서 멈춤 | `>>> Critical Env 'AGENT_HOME' is missing.` |
+| 상대 경로를 줌 | 실행한 위치에 따라 다른 곳을 가리킴. 앱도 받지 않음 | `>>> Upload Path Mismatch. Expected: /home/agent-admin/agent-app/upload_files` |
+| 포트가 실행할 때마다 다름 | 방화벽은 15034번만 허용하므로 바깥에서 닿지 않음. 이 앱은 그 전에 스스로 멈춤 | `>>> Port mismatch (Expected 15034, Got 15035)` |
+| 경로를 명령이나 프로그램마다 따로 적음 | 옮길 때 고칠 곳이 흩어져 하나를 빠뜨리기 쉬움 | 아래의 `/srv/agent-app` 실험 |
+
+변수로 고정해 두면 옮길 때 값만 바꾸면 됩니다. 따로 만든 컨테이너에서 기준 디렉토리를 `/srv/agent-app`으로 정하고, 같은 실행 파일에 바뀐 경로만 넘겨 5단계를 통과시켰습니다([단계 33](docs/worklog.md#단계-33-설계를-바꿨을-때)).
+
+### 목표 5. 애플리케이션이 일반 계정으로 실행되는 데 필요한 조건
+
+| 조건 | 이 저장소의 설정 | 통과를 보여 주는 줄 |
+|---|---|---|
+| 실행 계정이 root가 아님 | `sudo -u agent-admin`으로 실행 | `... Running as service user 'agent-admin' (uid=1001)` |
+| 실행 파일까지 지나가고 실행할 권한 | `agent-admin` 소유, `750` | `-rwxr-x---  1 agent-admin agent-core   6498144 Dec 23 08:47 agent-app-linux-x86` |
+| 환경 변수 4종 | `env`로 명시해 넘김 | `... All required Envs correct` |
+| 키 파일을 읽을 권한 | `agent-admin:agent-core`, `640` | `... Verified 'secret.key' with correct key string.` |
+| 일반 계정이 열 수 있고 비어 있는 포트 | 15034 (1024 이상) | `... Port 15034 is available.` |
+| 로그 디렉토리에 쓸 권한 | `agent-admin:agent-core`, `2770` | `... Log directory is writable: /var/log/agent-app` |
+
+조건을 하나씩 어긋나게 했을 때 멈추는 단계와 조치는 [문제 해결 사례](docs/worklog.md#6-문제-해결-사례)에 있습니다. 예를 들어 로그 디렉토리가 root 소유이면 4단계까지 통과하고 5단계에서 멈춥니다.
+
+**왜 root로 실행하지 않나.** 앱에 취약점이 있으면 공격자는 앱의 권한을 그대로 얻습니다. `CapEff`는 프로세스가 가진 관리자 권한 조각의 목록인데, 앱은 0이라 하나도 없습니다.
+
+```text
+labuser@m42-server:~$ APP=$(pgrep -u agent-admin -o -f agent-app-linux-x86); grep -E "^(Name|Uid|CapEff)" /proc/$APP/status
+Name:	agent-app-linux
+Uid:	1001	1001	1001	1001
+CapEff:	0000000000000000
+```
+
+같은 계정으로 SSH 설정을 고치려 하면 거부됩니다. root로 실행했다면 통과했을 일입니다.
+
+```text
+labuser@m42-server:~$ sudo -u agent-admin tee -a /etc/ssh/sshd_config < /dev/null
+tee: /etc/ssh/sshd_config: Permission denied
+```
+
+실행 권한이 넉넉하면 잘못된 권한 설정이 드러나지 않는다는 이유도 있습니다. root는 대부분의 권한 검사를 지나치므로, 점검을 통과해도 설정이 맞는지 알 수 없습니다.
+
+**다른 방법.** systemd가 있는 서버라면 서비스 설정의 `User=agent-admin`으로 실행 계정을 고정합니다. 1024보다 작은 포트가 꼭 필요해져도 앱을 root로 돌리지 않습니다. 그 포트를 여는 권한 조각 하나만 주거나, 앞에 웹 서버를 두고 15034번으로 넘깁니다.
+
+## 보너스: 되돌렸다가 다시 적용
+
+적어 둔 되돌리기 절차의 명령을 그대로 써서 방화벽 허용 규칙 2개와 `agent-test`의 접근 제어 목록 항목을 되돌렸다가 다시 적용했습니다. SSH 포트는 되돌리지 않았습니다. 두 시점의 전체 출력은 [수행 내역서 7장](docs/worklog.md#7-보너스-되돌리기와-다시-적용)에 있습니다.
+
+| 설정 | 되돌리는 명령어 | 다시 적용하는 명령어 | 되돌린 시점 | 다시 적용한 시점 |
+|---|---|---|---|---|
+| 20022/tcp 허용 | `sudo ufw delete allow 20022/tcp` | `sudo ufw allow 20022/tcp` | `20022/tcp filtered unknown` | `20022/tcp open  unknown` |
+| 15034/tcp 허용 | `sudo ufw delete allow 15034/tcp` | `sudo ufw allow 15034/tcp` | `15034/tcp filtered unknown` | `15034/tcp open  unknown` |
+| `agent-test` 항목 | `sudo setfacl -x u:agent-test /home/agent-admin/agent-app/upload_files` | `sudo setfacl -m u:agent-test:r-x /home/agent-admin/agent-app/upload_files` | 파일 만들기 `exit=0` | 파일 만들기 `exit=1` |
+| `agent-test` 기본 항목 | `sudo setfacl -d -x u:agent-test /home/agent-admin/agent-app/upload_files` | `sudo setfacl -d -m u:agent-test:r-x /home/agent-admin/agent-app/upload_files` | `getfacl`에 항목 없음 | `default:user:agent-test:r-x` |
+
+되돌린 동안 새 SSH 접속은 `ssh: connect to host m42-server port 20022: Connection timed out`으로 막혔고, 이미 열려 있던 접속과 콘솔은 계속 쓸 수 있었습니다.
+
+## 작업하며 확인한 것
+
+### 앱 프로세스 둘과 세는 방법
+
+앱을 실행하면 프로세스가 둘 생깁니다. 767의 부모(PPID)가 766이므로 766이 본 프로세스, 767이 작업 프로세스입니다.
+
+```text
+labuser@m42-server:~$ ps -u agent-admin -o pid,ppid,user:12,ni,comm,args
+    PID    PPID USER          NI COMMAND         COMMAND
+    766     765 agent-admin    0 agent-app-linux /home/agent-admin/agent-app/agent-app-linux-x86
+    767     766 agent-admin   10 agent-app-linux /home/agent-admin/agent-app/agent-app-linux-x86
+labuser@m42-server:~$ ps -u agent-admin -o comm= | grep -c agent-app; ps -ef | grep -c "[a]gent-app-linux"
+2
+4
+```
+
+`agent-admin` 계정으로 거르면 2, 거르지 않으면 4입니다. 앱을 실행한 `sudo` 프로세스 2개는 root의 것이지만 명령줄에 앱 이름이 들어 있어 함께 잡힙니다. "앱이 정상이면 2"라는 점검을 만들 때 계정을 거르지 않으면, 실행한 방법에 따라 숫자가 달라집니다. 반대로 `agent-admin`의 셸에서 실행하면 그 셸도 같은 계정이라 목록에 나오므로, 앱 이름으로도 걸러야 합니다.
+
+### 15034번 대기열 사례
+
+방화벽 규칙이 그대로인데 바깥에서 15034번 접속이 시간 초과가 났습니다. 서버 안에서 보니 `Recv-Q`가 2였습니다.
+
+```text
+labuser@m42-server:~$ sudo ufw status | grep 15034; ss -tln | grep -E "State|15034"
+15034/tcp                  ALLOW       Anywhere                  
+State  Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess
+LISTEN 2      1            0.0.0.0:15034      0.0.0.0:*          
+```
+
+들어온 연결은 앱이 꺼내 갈 때까지 줄을 서는데, 이 앱은 줄의 한도(`Send-Q`)가 1이고 연결을 꺼내 가지 않습니다. 접속 확인을 반복하자 줄이 차서 새 연결이 버려졌습니다. 바깥에서 보면 방화벽이 막은 것과 똑같이 `timed out`이라, `ufw status`와 `ss`를 함께 봐야 구분됩니다. 앱을 다시 켜자 `Recv-Q`가 0이 되고 접속도 되었습니다. 그래서 상태 점검은 연결을 만들지 않는 `ss`로 합니다([단계 23](docs/worklog.md#단계-23-15034번-대기열-사례), [단계 25](docs/worklog.md#단계-25-앱을-다시-켜-대기열-해소)).
+
+### 접속 차단 연습
+
+허용 규칙 없이 방화벽을 켜면 어떻게 되는지 따로 만든 컨테이너에서 확인했습니다. 열려 있던 접속이 멈추고 새 접속도 되지 않았습니다.
+
+```text
+visitor@m42-drillpc:~$ ssh -o BatchMode=yes -o ConnectTimeout=5 labuser@m42-drill id; echo "exit=$?"
+ssh: connect to host m42-drill port 22: Connection timed out
+exit=255
+```
+
+네트워크를 거치지 않는 콘솔(`docker exec`)에서 `sudo ufw disable`을 실행하자 멈춘 접속이 되살아났습니다. 되돌리기 절차의 맨 앞에 콘솔로 들어가는 방법을 적은 이유입니다. 열려 있던 접속이 늘 멈추는 것은 아닙니다. 커널이 이미 기억하던 연결은 살아남는다는 것도 확인했습니다([단계 31](docs/worklog.md#단계-31-접속-차단-연습), [단계 32](docs/worklog.md#단계-32-열린-접속이-살아남는-조건)).
+
+### 컨테이너를 재시작하면 남는 것
+
+```text
+labuser@m42-server:~$ sudo ufw status; ss -tlnH | grep -v 127.0.0.11; grep ENABLED /etc/ufw/ufw.conf
+[sudo] password for labuser: 
+Status: inactive
+ENABLED=yes
+```
+
+계정, 권한, 접근 제어 목록, 방화벽 규칙처럼 파일에 적힌 것은 남습니다. 커널에 들어간 규칙과 실행 중이던 sshd, 앱은 사라집니다. `ENABLED=yes`인데도 `inactive`인 까닭은 부팅할 때 방화벽을 켜 줄 systemd가 컨테이너에 없기 때문입니다. `sudo ufw enable`을 실행하자 규칙을 다시 넣지 않아도 두 줄이 그대로 살아났습니다([단계 30](docs/worklog.md#단계-30-컨테이너-재시작-뒤-상태)).
+
+## 대안과 한계
+
+| 이 저장소의 선택 | 다른 방법 | 다른 방법이 나은 경우 |
+|---|---|---|
+| 기준 디렉토리를 `agent-admin`의 홈 아래에 둠 | `/srv/agent-app`처럼 홈 바깥에 둠 | 여러 사람이 쓰는 서비스. 홈의 통과 권한을 열 필요가 없음 |
+| 한 명의 예외를 접근 제어 목록으로 처리 | 읽기 전용 그룹을 따로 둠 | 예외인 사람이 둘 이상일 때 |
+| sudoers에 명령 한 줄만 허용 | `sudo` 그룹에 넣음 | 모든 관리 작업을 맡는 계정일 때만 |
+| 키를 권한 `640` 파일에 저장 | 비밀 관리 도구(Vault, 클라우드 Secret Manager) | 서버가 여러 대이거나 누가 읽었는지 기록해야 할 때 |
+
+남아 있는 한계입니다.
+
+- **`agent-dev`는 키 파일을 고칠 수 없지만 지울 수는 있습니다.** 지우기는 디렉토리의 쓰기 권한이 정하기 때문입니다. 디렉토리에 sticky bit(`+t`)를 붙이면 막힙니다. 핵심 그룹이 읽고 쓴다는 요구사항에 맞춰 적용하지는 않았습니다([단계 33](docs/worklog.md#단계-33-설계를-바꿨을-때)).
+- **암호 로그인이 열려 있습니다.** `labuser`의 암호가 새면 sudo까지 쓸 수 있습니다.
+- **재시작 뒤 손으로 켜야 합니다.** 컨테이너가 아니라 systemd가 있는 서버라면 자동으로 켜집니다.
+- **같은 이미지로 만든 컨테이너는 SSH 서버 키가 같습니다.** 서버를 구별하는 지문이 [단계 2](docs/worklog.md#단계-2-접속-키-등록)와 [단계 31](docs/worklog.md#단계-31-접속-차단-연습)에서 같습니다. 실제로 운영하는 서버는 저마다 새 키를 만들어야 합니다.
+
+## 서버나 사람이 늘어나면
+
+**서버가 늘어나면**
+
+- 같은 명령을 서버마다 손으로 치면 조금씩 달라집니다. 설정을 코드로 적어 한꺼번에 적용하는 도구(예: Ansible)를 쓰고, 확인도 [체크리스트](docs/worklog.md#8-최종-점검과-체크리스트)의 명령을 자동으로 돌립니다.
+- 모든 서버의 SSH를 바깥에 열지 않습니다. 들어가는 서버 한 대(점프 서버)나 VPN만 열고, 나머지는 그 주소에서 오는 20022번만 허용합니다.
+- 계정과 그룹의 번호는 서버마다 만든 순서대로 붙습니다. 여기서 `agent-core`는 1005번이지만 다른 서버에서는 다를 수 있고, 파일을 공유하면 소유자가 어긋납니다. 번호를 고정하거나 중앙 계정 관리(LDAP 등)를 씁니다.
+- 한 서버에 앱을 둘 띄울 수 없습니다. 두 번째 앱은 `>>> Port 15034 is already in use.`로 멈춥니다. 서버나 컨테이너를 나누고 앞에서 연결을 나눠 줘야 합니다.
+
+**사람이 늘어나면**
+
+- 개발자가 늘면 두 그룹에 넣기만 하면 됩니다. 디렉토리 설정은 그대로입니다.
+- 테스터가 늘면 사람마다 접근 제어 목록 항목을 넣어야 해서 빠뜨리기 쉽습니다. 이때는 테스터를 `agent-common`에서 빼고, 읽기 전용 그룹을 만들어 그 그룹에 `r-x`를 줍니다. `agent-common`에 둔 채로 그룹 항목만 더하면 쓰기가 그대로 된다는 것은 위의 실험에서 확인했습니다.
+- 사람이 나가면 계정을 지우는 것으로 끝나지 않습니다. 핵심 그룹이었다면 키 값을 알고 있을 수 있으므로 키를 새로 발급합니다.
+
+**설계를 바꾸면 함께 바꿀 것**
+
+| 바꾸는 것 | 함께 바꿀 것 |
+|---|---|
+| SSH 포트 | 새 포트의 허용 규칙을 먼저 넣고, `sshd_config`를 바꾸고, 새 접속을 확인한 뒤 옛 규칙을 지움 |
+| 기준 디렉토리 | `/etc/profile.d/agent-env.sh`의 경로 3개, 디렉토리 권한과 접근 제어 목록 |
+| 방화벽 도구를 firewalld로 | 허용 규칙, sudoers의 명령(`firewall-cmd --state`), 되돌리기 절차의 [0]과 [2] |
+| `agent-test`에게 쓰기 허용 | 접근 제어 목록 항목 2개를 지움. [보너스](docs/worklog.md#7-보너스-되돌리기와-다시-적용)에서 확인한 명령과 같음 |
