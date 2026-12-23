@@ -12,7 +12,7 @@
 6. [문제 해결 사례](#6-문제-해결-사례)
 7. [보너스: 되돌리기와 다시 적용 (단계 26~28)](#7-보너스-되돌리기와-다시-적용)
 8. [최종 점검과 체크리스트 (단계 29)](#8-최종-점검과-체크리스트)
-9. [추가 확인 (단계 30~33)](#9-추가-확인)
+9. [추가 확인 (단계 30~35)](#9-추가-확인)
 
 ## 1. 실습 환경
 
@@ -26,7 +26,7 @@
 | 패키지 | sudo, openssh-server, ufw, acl, iproute2 (버전은 [단계 3](#단계-3-변경-전-상태)) |
 | 설치하지 않은 것 | firewalld (선택하지 않은 도구) |
 | 비상 통로 | `docker exec`로 여는 콘솔. 네트워크를 거치지 않아 방화벽에 막히지 않음 |
-| 수행 시각 | 2026-12-23 08:45~08:49, 단계 32~33은 10:08~10:16 (모두 UTC) |
+| 수행 시각 | 2026-12-23 08:45~08:49, 단계 32~33은 10:08~10:16, 단계 34~35는 11:18~11:19 (모두 UTC) |
 
 컨테이너라서 일반 서버와 다른 점이 있습니다.
 
@@ -111,6 +111,8 @@ docker exec m42-client useradd -m -s /bin/bash visitor
 | 08:48:38 | 31 | 접속 차단 연습 (따로 만든 컨테이너) | 추가 |
 | 10:08:58 | 32 | 열린 접속이 살아남는 조건 확인 (따로 만든 컨테이너) | 추가 |
 | 10:09:13 | 33 | 설계를 바꿨을 때 확인 (따로 만든 컨테이너) | 추가 |
+| 11:18 | 35 | 빠뜨리거나 잘못 적었을 때 확인 (따로 만든 컨테이너) | 추가 |
+| 11:19 | 34 | 로그인 방식과 재시작 뒤 설정 확인 | 추가 |
 
 순서에서 지킨 규칙은 세 가지입니다.
 
@@ -2006,4 +2008,153 @@ labuser@m42-usernet:~$ sudo -u agent-dev rm -f /srv/agent-app/api_keys/secret.ke
 rm: cannot remove '/srv/agent-app/api_keys/secret.key': Operation not permitted
 exit=1
 1
+```
+
+### 단계 34. 로그인 방식과 재시작 뒤에 남는 설정
+
+`m42-server`와 `m42-client`를 다시 켜고 방화벽과 sshd를 켠 뒤 확인했습니다(11:19). `labuser`의 암호는 이 확인용으로 새로 정했습니다.
+
+```text
+visitor@m42-client:~$ ssh -p 20022 -o PubkeyAuthentication=no labuser@m42-server id; echo "exit=$?"
+labuser@m42-server's password: 
+uid=1000(labuser) gid=1000(labuser) groups=1000(labuser),27(sudo)
+exit=0
+visitor@m42-client:~$ ssh -p 20022 -o BatchMode=yes labuser@m42-server id; echo "exit=$?"
+uid=1000(labuser) gid=1000(labuser) groups=1000(labuser),27(sudo)
+exit=0
+labuser@m42-server:~$ sudo grep "Accepted" /var/log/sshd.log | tail -n 2
+Accepted password for labuser from 172.18.0.3 port 47350 ssh2
+Accepted publickey for labuser from 172.18.0.3 port 47352 ssh2: ED25519 SHA256:4lxPiApU0PogE5G5gQ9NkuT73STsiZEYCa6ynLxejts
+```
+
+`PubkeyAuthentication=no`는 키를 쓰지 않는 옵션이라 암호를 물었고, `BatchMode=yes`는 암호를 묻지 않으므로 키로 들어간 것입니다. 서버 로그의 `Accepted password`와 `Accepted publickey`가 둘을 구분합니다. 다음은 접근 제어 목록이 남아 있는 것과, UFW의 기본 규칙 파일이 ping(ICMP)을 허용하는 것입니다.
+
+```text
+labuser@m42-server:~$ sudo getfacl -p /home/agent-admin/agent-app/upload_files | grep agent-test; id agent-admin
+user:agent-test:r-x
+default:user:agent-test:r-x
+uid=1001(agent-admin) gid=1001(agent-admin) groups=1001(agent-admin),1004(agent-common),1005(agent-core)
+labuser@m42-server:~$ sudo grep -n "ufw-before-input.*echo-request" /etc/ufw/before.rules
+37:-A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT
+```
+
+### 단계 35. 빠뜨리거나 잘못 적었을 때
+
+버려도 되는 컨테이너 `m42rv-1`(호스트 이름 `m42-spare`, `labbase:22.04`, `--cap-add NET_ADMIN`)에 계정, 그룹, sshd(20022번, `PermitRootLogin no`)를 준비하고 콘솔에서 확인한 뒤 지웠습니다(11:18~11:19).
+
+**root에게 암호가 있고 그 암호가 맞아도 원격 로그인은 거부됩니다.** 로컬의 `su`는 됩니다. root 접속 명령 전체는 `ssh -p 20022 -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o NumberOfPasswordPrompts=1 root@127.0.0.1 id; echo "exit=$?"`이고, 맞는 암호를 넣었습니다.
+
+```text
+labuser@m42-spare:~$ sudo -v
+[sudo] password for labuser: 
+labuser@m42-spare:~$ sudo passwd -S root; sudo sshd -T | grep ^permitrootlogin
+root P 12/23/2026 0 99999 7 -1
+permitrootlogin no
+labuser@m42-spare:~$ <ion=no -o StrictHostKeyChecking=accept-new -o NumberOfPasswordPrompts=1 root@127.0.0.1 id; echo "exit=$?"
+Warning: Permanently added '[127.0.0.1]:20022' (ED25519) to the list of known hosts.
+root@127.0.0.1's password: 
+root@127.0.0.1: Permission denied (publickey,password).
+exit=255
+labuser@m42-spare:~$ sudo grep -E "ROOT LOGIN|password for root" /var/log/sshd.log
+Failed password for root from 127.0.0.1 port 38512 ssh2
+labuser@m42-spare:~$ su -c id
+Password: 
+uid=0(root) gid=0(root) groups=0(root)
+```
+
+**`sshd -t`가 통과해도 sshd가 죽을 수 있습니다.** 포트 번호를 잘못 적은 파일은 문법이 맞아 통과합니다. 다른 프로그램이 쓰는 20023번을 적고 다시 읽게 하자 sshd가 종료되었습니다. `sshd -T`는 `port 20023`이라고 답하고 20023번에서 기다리는 줄도 있지만, 그것은 sshd가 아닙니다(`grep -c sshd`가 `0`).
+
+```text
+labuser@m42-spare:~$ sed 's/^Port 20022$/Port 20021/' /etc/ssh/sshd_config > /tmp/wrong.conf; sudo sshd -t -f /tmp/wrong.conf; echo "exit=$?"
+exit=0
+labuser@m42-spare:~$ python3 -m http.server 20023 > /dev/null 2>&1 &
+[1] 122
+labuser@m42-spare:~$ sudo cp -p /etc/ssh/sshd_config /etc/ssh/sshd_config.bak
+labuser@m42-spare:~$ sudo sed -i 's/^Port 20022$/Port 20023/' /etc/ssh/sshd_config; sudo sshd -t; echo "exit=$?"
+exit=0
+labuser@m42-spare:~$ sudo kill -HUP "$(cat /run/sshd.pid)"; sleep 2; ss -tlnpH | grep -c sshd; sudo tail -n 3 /var/log/sshd.log
+0
+Received SIGHUP; restarting.
+Bind to port 20023 on 0.0.0.0 failed: Address already in use.
+Cannot bind any address.
+labuser@m42-spare:~$ sudo sshd -T | grep ^port; ss -tlnH | grep -v 127.0.0.11
+port 20023
+LISTEN 0      5      0.0.0.0:20023 0.0.0.0:*
+```
+
+**되살리기.** sshd가 없으면 PID 파일도 없어 `kill -HUP`을 쓸 수 없고, 백업을 되돌린 뒤 새로 켭니다. 뒤쪽은 `sshd -t`를 건너뛰고 `Prot 20022`를 적용한 경우로, 역시 sshd가 종료됩니다. 잘려 보이는 두 명령의 전체는 `echo 'Prot 20022' | sudo tee -a /etc/ssh/sshd_config > /dev/null; sudo kill -HUP "$(cat /run/sshd.pid)"; sleep 2; ss -tlnH | grep -c 20022`와 `sudo cp -p /etc/ssh/sshd_config.bak /etc/ssh/sshd_config; sudo sshd -t && sudo /usr/sbin/sshd -E /var/log/sshd.log; sleep 1; ss -tlnH | grep 20022`입니다.
+
+```text
+labuser@m42-spare:~$ sudo cp -p /etc/ssh/sshd_config.bak /etc/ssh/sshd_config
+labuser@m42-spare:~$ sudo kill -HUP "$(cat /run/sshd.pid)"; echo "exit=$?"
+cat: /run/sshd.pid: No such file or directory
+kill: failed to parse argument: '': No such file or directory
+exit=1
+labuser@m42-spare:~$ sudo /usr/sbin/sshd -E /var/log/sshd.log; sleep 1; ss -tlnH | grep 20022
+LISTEN 0      128    0.0.0.0:20022 0.0.0.0:*
+labuser@m42-spare:~$ <etc/ssh/sshd_config > /dev/null; sudo kill -HUP "$(cat /run/sshd.pid)"; sleep 2; ss -tlnH | grep -c 20022
+0
+labuser@m42-spare:~$ sudo tail -n 2 /var/log/sshd.log
+/etc/ssh/sshd_config: line 123: Bad configuration option: Prot
+/etc/ssh/sshd_config: terminating, 1 bad configuration options
+labuser@m42-spare:~$ <ssh/sshd_config; sudo sshd -t && sudo /usr/sbin/sshd -E /var/log/sshd.log; sleep 1; ss -tlnH | grep 20022
+LISTEN 0      128    0.0.0.0:20022 0.0.0.0:*
+labuser@m42-spare:~$ kill %1
+```
+
+**setgid를 빼면** 새 파일의 그룹이 만든 계정의 것이 되어, 핵심 그룹의 다른 계정이 쓰지 못합니다.
+
+```text
+labuser@m42-spare:~$ sudo install -d -o agent-admin -g agent-core -m 770 /tmp/no-sgid; sudo install -d -o agent-admin -g agent-core -m 2770 /tmp/sgid
+[1]+  Terminated              python3 -m http.server 20023 > /dev/null 2>&1
+labuser@m42-spare:~$ sudo -u agent-admin touch /tmp/no-sgid/a.log /tmp/sgid/b.log; sudo ls -l /tmp/no-sgid/a.log /tmp/sgid/b.log
+-rw-rw-r-- 1 agent-admin agent-admin 0 Dec 23 11:19 /tmp/no-sgid/a.log
+-rw-rw-r-- 1 agent-admin agent-core  0 Dec 23 11:19 /tmp/sgid/b.log
+labuser@m42-spare:~$ for f in /tmp/no-sgid/a.log /tmp/sgid/b.log; do sudo -u agent-dev bash -c "echo x >> $f"; echo "exit=$?"; done
+bash: line 1: /tmp/no-sgid/a.log: Permission denied
+exit=1
+exit=0
+```
+
+**읽기 전용 그룹을 따로 둘 때**는 `upload_files`의 항목만으로는 부족하고, 위쪽 두 디렉토리의 통과 권한(`--x`)도 필요합니다. `$H`는 `/home/agent-admin/agent-app`, `$U`는 그 아래 `upload_files`입니다.
+
+```text
+labuser@m42-spare:~$ sudo setfacl -m g:agent-common:--x /home/agent-admin; sudo setfacl -m u:agent-test:r-x $U; sudo setfacl -d -m u:agent-test:r-x $U
+labuser@m42-spare:~$ sudo groupadd agent-readonly; sudo useradd -m -s /bin/bash -G agent-readonly agent-test2
+labuser@m42-spare:~$ sudo setfacl -m g:agent-readonly:r-x $U; sudo setfacl -d -m g:agent-readonly:r-x $U; echo memo | sudo -u agent-dev tee $U/memo.txt
+memo
+labuser@m42-spare:~$ sudo -u agent-test2 cat $U/memo.txt; echo "exit=$?"
+cat: /home/agent-admin/agent-app/upload_files/memo.txt: Permission denied
+exit=1
+labuser@m42-spare:~$ sudo setfacl -m g:agent-readonly:--x /home/agent-admin $H
+labuser@m42-spare:~$ sudo -u agent-test2 cat $U/memo.txt; echo "exit=$?"; sudo -u agent-test2 touch $U/x; echo "exit=$?"
+memo
+exit=0
+touch: cannot touch '/home/agent-admin/agent-app/upload_files/x': Permission denied
+exit=1
+```
+
+**문법이 틀린 sudoers 파일을 검사 없이 넣으면** 그 규칙은 적용되지 않고 sudo를 쓸 때마다 오류가 나옵니다. 이 버전에서는 다른 규칙이 계속 동작해 `labuser`의 sudo는 남았지만, 버전에 따라 sudo 전체가 멈출 수 있어 `visudo -cf`를 먼저 실행합니다.
+
+```text
+labuser@m42-spare:~$ echo 'agent-admin ALL=(root) NOPASSWD /usr/sbin/ufw status' | sudo tee /etc/sudoers.d/agent-admin > /dev/null
+labuser@m42-spare:~$ sudo -k; sudo id; echo "exit=$?"
+/etc/sudoers.d/agent-admin:1:53: syntax error
+agent-admin ALL=(root) NOPASSWD /usr/sbin/ufw status
+                                                    ^
+/etc/sudoers.d/agent-admin:1:53: syntax error
+agent-admin ALL=(root) NOPASSWD /usr/sbin/ufw status
+                                                    ^
+[sudo] password for labuser: 
+uid=0(root) gid=0(root) groups=0(root)
+exit=0
+labuser@m42-spare:~$ sudo -u agent-admin sudo -n ufw status; echo "exit=$?"
+/etc/sudoers.d/agent-admin:1:53: syntax error
+agent-admin ALL=(root) NOPASSWD /usr/sbin/ufw status
+                                                    ^
+/etc/sudoers.d/agent-admin:1:53: syntax error
+agent-admin ALL=(root) NOPASSWD /usr/sbin/ufw status
+                                                    ^
+sudo: a password is required
+exit=1
 ```
