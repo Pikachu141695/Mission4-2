@@ -1626,7 +1626,7 @@ exit=0
 | 허용 포트는 20022/tcp, 15034/tcp 둘뿐 | `sudo ufw show added \| grep -c '^ufw allow'`<br>`nmap -Pn -T4 --min-rate 4000 -p- m42-server` | 통과. `2`<br>`Not shown: 65533 filtered ports` ([단계 22](#단계-22-바깥에서-본-포트)) |
 | 계정 3개와 그룹 2개의 소속 | `id agent-admin; id agent-dev; id agent-test`<br>`getent group agent-common agent-core` | 통과. `agent-common:x:1004:agent-admin,agent-dev,agent-test`<br>`agent-core:x:1005:agent-admin,agent-dev` |
 | agent-admin이 핵심 그룹에 속함 | `id agent-admin` | 통과. `groups=1001(agent-admin),1004(agent-common),1005(agent-core)` |
-| agent-admin은 암호 없이 `ufw status`만 가능 | `sudo visudo -cf /etc/sudoers.d/agent-admin`<br>`sudo -u agent-admin sudo -n ufw disable` | 통과. `/etc/sudoers.d/agent-admin: parsed OK`<br>`sudo: a password is required` ([단계 12](#단계-12-sudoers-규칙)) |
+| agent-admin은 암호 없이 `ufw status`만 가능 | `sudo visudo -cf /etc/sudoers.d/agent-admin`<br>`sudo -u agent-admin sudo -n ufw status`<br>`sudo -u agent-admin sudo -n ufw disable` | 통과. `/etc/sudoers.d/agent-admin: parsed OK`<br>`Status: active`<br>`sudo: a password is required` ([단계 12](#단계-12-sudoers-규칙)) |
 | 공용 자료 디렉토리 접근 허용 | `echo "final check" \| sudo -u agent-dev tee -a "$AGENT_UPLOAD_DIR/notice.txt"`<br>`sudo -u agent-test cat "$AGENT_UPLOAD_DIR/notice.txt"` | 통과. agent-dev가 쓴 `final check`를 agent-test가 읽음 |
 | 핵심 그룹이 아닌 계정의 키 디렉토리 접근 거부 | `sudo -u agent-test ls "$AGENT_KEY_PATH"`<br>`sudo -u agent-test cat "$AGENT_KEY_PATH/secret.key"` | 통과. `ls: cannot open directory '/home/agent-admin/agent-app/api_keys': Permission denied`<br>`cat: /home/agent-admin/agent-app/api_keys/secret.key: Permission denied` |
 | 핵심 그룹이 아닌 계정의 로그 디렉토리 접근 거부 | `sudo -u agent-test ls /var/log/agent-app` | 통과. `ls: cannot open directory '/var/log/agent-app': Permission denied` |

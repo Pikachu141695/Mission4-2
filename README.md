@@ -9,7 +9,7 @@
 | 만든 것 | SSH, 방화벽, 계정, 권한 설정과 [수행 내역서](docs/worklog.md) 1건(작업 순서, 명령과 출력, 문제 해결, 체크리스트) |
 | 사용 기술 | Ubuntu, SSH, UFW(방화벽 도구), 사용자와 그룹, `chmod`, `setfacl`, sudoers, 환경 변수 |
 | 확인한 환경 | Docker 컨테이너 서버 1대(Ubuntu 22.04.5 LTS)와 바깥 컴퓨터 역할 1대, 2026-12-23 |
-| 필수 요구사항 | 기능 7가지, 증거 자료, 제약 사항을 모두 충족 |
+| 필수 요구사항 | 달성표의 필수 34개 중 33개 충족, 1개 일부 충족(기존 실습 서버를 이어 쓰지 않고 새 컨테이너로 구성) |
 | 보너스 과제 | 1개 중 1개 완료 (방화벽 규칙과 접근 제어 목록을 되돌렸다가 다시 적용) |
 | 실행 점검 | 5단계 모두 통과, `Agent READY`, `0.0.0.0:15034`에서 접속 대기 |
 | 결과 링크 | [체크리스트 19항목](docs/worklog.md#8-최종-점검과-체크리스트), [되돌리기 절차](docs/worklog.md#3-되돌리기-절차) |
@@ -59,7 +59,7 @@ setfacl -m u:agent-test:r-x /srv/upload_files; sudo -u agent-test touch /srv/upl
 | 체크리스트: 항목, 확인 명령어, 결과 3열 표이고 전 항목 통과 | O | 19개 항목 모두 통과, 판정 근거 줄을 함께 적음 | [체크리스트](docs/worklog.md#8-최종-점검과-체크리스트) |
 | 되돌리기 절차는 설정을 바꾸기 전에 적은 것 그대로 싣기 | O | 변경 전과 최종 점검의 지문이 `0a21e8c1`로 시작해 같음 | [절차](docs/worklog.md#3-되돌리기-절차) |
 | 방화벽 도구, 절대 경로, 키 값 제외의 이유를 설명으로 작성 | O | UFW 선택, 상대 경로는 `ls: cannot access 'upload_files': No such file or directory` | [이유](#세-가지-선택의-이유), [5장](docs/worklog.md#5-선택의-이유) |
-| GitHub 저장소, Markdown, 출력은 텍스트 코드 블록, 키와 암호 없음 | O | `README.md`와 `docs/worklog.md`, 스크린샷 없음 | [저장소](https://github.com/Pikachu141695/mission4-2), [내역서](docs/worklog.md) |
+| GitHub 저장소, Markdown, 출력은 텍스트 코드 블록, 키와 암호 없음 | O | `README.md`와 `docs/worklog.md`, 스크린샷 없음 | [저장소](https://github.com/Pikachu141695/Mission4-2), [내역서](docs/worklog.md) |
 
 ### 기능 요구 사항
 
@@ -68,7 +68,7 @@ setfacl -m u:agent-test:r-x /srv/upload_files; sudo -u agent-test touch /srv/upl
 | SSH: 접속 포트를 20022로 변경, 설정 값과 리슨 상태를 둘 다 확인 | O | `port 20022`, `LISTEN 0      128       0.0.0.0:20022 0.0.0.0:*` | [기록](#ssh-접속-보안), [단계 7](docs/worklog.md#단계-7-sshd-설정-변경) |
 | SSH: root 원격 로그인 차단 | O | `permitrootlogin no`, `root@m42-server: Permission denied (publickey,password).` | [기록](#ssh-접속-보안), [단계 8](docs/worklog.md#단계-8-새-접속으로-점검) |
 | SSH: 바꾸기 전에 20022 허용 추가, 설정 백업과 `sshd -t` 문법 검사 | O | 허용 08:46:23, 포트 변경 08:46:26, 검사 결과 `exit=0` | [단계 6](docs/worklog.md#단계-6-방화벽-허용-규칙-먼저-추가), [단계 7](docs/worklog.md#단계-7-sshd-설정-변경) |
-| SSH: 접속을 닫지 않고 새 접속으로 점검, 암호를 설정한 일반 계정 고려 | O | 접속 A를 둔 채 B로 접속, `Accepted password for labuser` | [단계 8](docs/worklog.md#단계-8-새-접속으로-점검), [단계 34](docs/worklog.md#단계-34-로그인-방식과-재시작-뒤에-남는-설정) |
+| SSH: 접속을 닫지 않고 새 접속으로 점검, 암호를 설정한 일반 계정 고려 | O | 접속 A를 둔 채 B를 키로 접속. 암호 접속은 단계 34에서 확인, `Accepted password for labuser` | [단계 8](docs/worklog.md#단계-8-새-접속으로-점검), [단계 34](docs/worklog.md#단계-34-로그인-방식과-재시작-뒤에-남는-설정) |
 | 방화벽: 20022/tcp와 15034/tcp만 인바운드 허용, 둘뿐인 것 확인 | O | `Default: deny (incoming), allow (outgoing), deny (routed)`, `Not shown: 65533 filtered ports` | [기록](#방화벽), [단계 22](docs/worklog.md#단계-22-바깥에서-본-포트) |
 | 방화벽: 켜기 전에 두 포트의 허용 규칙을 먼저 추가 | O | 규칙 추가 08:46:23~24, 켜기 08:46:31 | [단계 6](docs/worklog.md#단계-6-방화벽-허용-규칙-먼저-추가), [단계 10](docs/worklog.md#단계-10-방화벽-켜기) |
 | 방화벽: UFW와 firewalld 중 하나를 고르고 이유 적기, 나머지는 미설치 | O | `ufw: install ok installed`, `firewalld: unknown ok not-installed` | [이유](#세-가지-선택의-이유), [단계 33](docs/worklog.md#단계-33-설계를-바꿨을-때) |
@@ -97,6 +97,7 @@ setfacl -m u:agent-test:r-x /srv/upload_files; sudo -u agent-test touch /srv/upl
 | 제공된 애플리케이션을 고치지 않고 서버 설정으로 통과 | O | 받은 파일과 배치한 파일의 지문이 `cdbae8c0`로 시작해 같음 | [단계 0](docs/worklog.md#단계-0-컨테이너와-작업-계정), [단계 19](docs/worklog.md#단계-19-실행-파일-배치) |
 | 방화벽과 SSH를 바꾸기 전에 복구 방법을 먼저 기록 | O | 절차 작성 08:44:06, 첫 설정 변경 08:46:23 | [되돌리기 절차](docs/worklog.md#3-되돌리기-절차) |
 | 실행 결과는 실제 실행에서 얻고, 선택 이유와 복구 절차를 설명 | O | 출력은 터미널 화면 원문, 이유 3가지를 글로 설명 | [작업 기록](docs/worklog.md#4-작업-기록), [이유](#세-가지-선택의-이유) |
+| 기존 실습 서버가 있으면 이어 쓰고, 없으면 새로 구성 | △ | 4-1의 서버를 이어 쓰지 않고 새 컨테이너 `m42-server`를 만들어 구성 | [환경](#실습-환경) |
 | Ubuntu 22.04 컨테이너, `NET_ADMIN`, 포트 20022와 15034 매핑, 콘솔 접근 | O | `[CAP_NET_ADMIN]`, `docker exec`로 콘솔 접속, UFW 사용 | [환경](#실습-환경), [단계 0](docs/worklog.md#단계-0-컨테이너와-작업-계정) |
 
 두 지문의 전체 값은 되돌리기 절차 `0a21e8c1480c85b239fa653c19761ce72b3b5fb3bec2f93d91f8d42fc71d9f81`, 제공 애플리케이션 `cdbae8c066e734916b7cd25dc9e651818acf63b2e6817125ede5e85a4de0ff5a`입니다.
@@ -142,7 +143,7 @@ setfacl -m u:agent-test:r-x /srv/upload_files; sudo -u agent-test touch /srv/upl
 
 ### 키 파일은 왜 몇 계정만 읽게 하고, 값을 문서에도 안 적나요?
 
-키를 읽은 사람은 그 키로 할 수 있는 일을 다 할 수 있어서, 핵심 그룹만 읽는 `640`으로 두었습니다. 같은 값을 문서나 명령줄에 적으면 Git 이력, 셸 기록, `ps`에 남아 파일 권한이 소용없어집니다. 다만 `agent-dev`는 이 파일을 고치지는 못해도 지울 수는 있습니다. ([이유](#세-가지-선택의-이유), [남은 한계](#대안과-한계))
+키를 읽은 사람은 그 키로 할 수 있는 일을 다 할 수 있어서, 핵심 그룹만 읽는 `640`으로 두었습니다. 같은 값을 문서나 명령줄에 적으면 Git 이력, 셸 기록, `ps`에 남아 파일 권한이 소용없어집니다. 다만 `agent-dev`는 이 파일을 직접 고치지는 못해도, 지우고 같은 이름으로 새로 만들 수는 있습니다. ([이유](#세-가지-선택의-이유), [남은 한계](#대안과-한계))
 
 ### `0.0.0.0:15034`와 `127.0.0.1:15034`는 무엇이 다른가요?
 
@@ -552,7 +553,7 @@ CapEff:	0000000000000000
 
 같은 계정으로 SSH 설정에 쓰려 하면(`sudo -u agent-admin tee -a /etc/ssh/sshd_config < /dev/null`) `tee: /etc/ssh/sshd_config: Permission denied`로 거부됩니다. root로 실행했다면 통과했을 일입니다.
 
-실행 권한이 넉넉하면 잘못된 권한 설정이 드러나지 않는다는 이유도 있습니다. root는 대부분의 권한 검사를 지나치므로, 점검을 통과해도 설정이 맞는지 알 수 없습니다.
+실행 계정의 권한이 크면 잘못된 권한 설정이 드러나지 않는다는 이유도 있습니다. root는 대부분의 권한 검사를 지나치므로, 점검을 통과해도 설정이 맞는지 알 수 없습니다.
 
 **다른 방법.** systemd가 있는 서버라면 서비스 설정의 `User=agent-admin`으로 실행 계정을 고정합니다. 1024보다 작은 포트가 꼭 필요해져도 앱을 root로 돌리지 않습니다. 그 포트를 여는 권한 조각 하나만 주거나, 앞에 웹 서버를 두고 15034번으로 넘깁니다.
 
@@ -651,7 +652,7 @@ ENABLED=yes
 
 남아 있는 한계입니다.
 
-- **`agent-dev`는 키 파일을 고칠 수 없지만 지울 수는 있습니다.** 지우기는 디렉토리의 쓰기 권한이 정하기 때문입니다. 디렉토리에 sticky bit(`+t`)를 붙이면 막힙니다. 핵심 그룹이 읽고 쓴다는 요구사항에 맞춰 적용하지는 않았습니다([단계 33](docs/worklog.md#단계-33-설계를-바꿨을-때)).
+- **`agent-dev`는 키 파일을 직접 고칠 수 없지만, 지우고 같은 이름으로 새로 만들 수는 있습니다.** 지우기는 디렉토리의 쓰기 권한이 정하기 때문입니다. 디렉토리에 sticky bit(`+t`)를 붙이면 막힙니다. 핵심 그룹이 읽고 쓴다는 요구사항에 맞춰 적용하지는 않았습니다([단계 33](docs/worklog.md#단계-33-설계를-바꿨을-때)).
 - **암호 로그인이 열려 있습니다.** `labuser`의 암호가 새면 sudo까지 쓸 수 있습니다.
 - **재시작 뒤 방화벽과 sshd를 명령으로 켜야 합니다.** 컨테이너가 아니라 systemd가 있는 서버라면 자동으로 켜집니다.
 - **같은 이미지로 만든 컨테이너는 SSH 서버 키가 같습니다.** 서버를 구별하는 지문이 [단계 2](docs/worklog.md#단계-2-접속-키-등록)와 [단계 31](docs/worklog.md#단계-31-접속-차단-연습)에서 같습니다. 실제로 운영하는 서버는 저마다 새 키를 만들어야 합니다.
@@ -678,4 +679,4 @@ ENABLED=yes
 | SSH 포트 | 새 포트의 허용 규칙을 먼저 넣고, `sshd_config`를 바꾸고, 새 접속을 확인한 뒤 옛 규칙을 지움 |
 | 기준 디렉토리 | `/etc/profile.d/agent-env.sh`의 경로 3개, 디렉토리 권한과 접근 제어 목록 |
 | 방화벽 도구를 firewalld로 | 허용 규칙, sudoers의 명령(`firewall-cmd --state`), 되돌리기 절차의 [0]과 [2] |
-| `agent-test`에게 쓰기 허용 | 접근 제어 목록 항목 2개를 지움. [보너스](docs/worklog.md#7-보너스-되돌리기와-다시-적용)에서 확인한 명령과 같음 |
+| `agent-test`에게 쓰기 허용 | 디렉토리의 접근 제어 목록 항목 2개를 지움([보너스](docs/worklog.md#7-보너스-되돌리기와-다시-적용)에서 확인한 명령). 그동안 만든 파일에는 항목이 남으므로 `sudo setfacl -R -x u:agent-test "$AGENT_UPLOAD_DIR"`로 함께 지움 |
